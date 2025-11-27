@@ -1,0 +1,284 @@
+# ===============================================================
+# SEMICONDUCTOR S&OP AUTOMATION (v9.1)
+# ===============================================================
+# ✅ Year-flexible (2026–2030)
+# ✅ Inputs: Year, Expected Yield, Expected Growth
+# ✅ Scenarios: In-House / Hybrid / Outsource / Type-B
+# ✅ Product-wise detail: AI / MCU / IoT
+# ✅ Added: Monthly Demand–Supply MPS Table
+# ✅ Dashboards: Profit Trend, Product-wise Revenue, Scenario Summary
+# ===============================================================
+
+import numpy as np
+import pandas as pd
+from io import StringIO
+from math import ceil
+import matplotlib.pyplot as plt
+from tabulate import tabulate
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.preprocessing import StandardScaler
+
+np.random.seed(42)
+
+# ---------------------------
+# CAPACITY & COST PARAMETERS
+# ---------------------------
+capacity_data = {
+    "2026": {"Inhouse": 45000, "Outsource": 20000, "Silicon_Available": 95000},
+    "2027": {"Inhouse": 45000, "Outsource": 20000, "Silicon_Available": 62000},
+    "2028": {"Inhouse": 45000, "Outsource": 20000, "Silicon_Available": 38000},
+    "2029": {"Inhouse": 45000, "Outsource": 20000, "Silicon_Available": 14000},
+    "2030": {"Inhouse": 45000, "Outsource": 20000, "Silicon_Available": 0},
+}
+
+dies_per_wafer = {"AI_Accelerator": 10, "Automotive_MCU": 8, "Consumer_IoT": 5}
+unit_price = {"AI_Accelerator": 150.0, "Automotive_MCU": 80.0, "Consumer_IoT": 20.0}
+cost_per_wafer_inhouse = 500.0
+cost_per_wafer_outsource = 800.0
+silicon_cost_per_kg = 10.0
+kg_per_wafer = 1.0
+
+# ---------------------------
+# DEMAND DATA (2026–2030)
+# ---------------------------
+raw = """Jan-26 7539 17912 7718
+Feb-26 7778 18263 7883
+Mar-26 8018 18615 8047
+Apr-26 8257 18967 8212
+May-26 8496 19318 8376
+Jun-26 8735 19670 8541
+Jul-26 8974 20022 8705
+Aug-26 9213 20373 8869
+Sep-26 9453 20725 9034
+Oct-26 9692 21077 9198
+Nov-26 9931 21428 9363
+Dec-26 10170 21780 9527
+Jan-27 10409 22132 9691
+Feb-27 10648 22483 9856
+Mar-27 10888 22835 10020
+Apr-27 11127 23187 10185
+May-27 11366 23538 10349
+Jun-27 11605 23890 10514
+Jul-27 11844 24242 10678
+Aug-27 12083 24593 10842
+Sep-27 12323 24945 11007
+Oct-27 12562 25297 11171
+Nov-27 12801 25648 11336
+Dec-27 13040 26000 11500
+Jan-28 13279 26352 11664
+Feb-28 13518 26703 11829
+Mar-28 13758 27055 11993
+Apr-28 13997 27407 12158
+May-28 14236 27758 12322
+Jun-28 14475 28110 12487
+Jul-28 14714 28462 12651
+Aug-28 14953 28813 12815
+Sep-28 15193 29165 12980
+Oct-28 15432 29517 13144
+Nov-28 15671 29868 13309
+Dec-28 15910 30220 13473
+Jan-29 16149 30572 13637
+Feb-29 16388 30923 13802
+Mar-29 16628 31275 13966
+Apr-29 16867 31627 14131
+May-29 17106 31978 14295
+Jun-29 17345 32330 14460
+Jul-29 17584 32682 14624
+Aug-29 17823 33033 14788
+Sep-29 18063 33385 14953
+Oct-29 18302 33737 15117
+Nov-29 18541 34088 15282
+Dec-29 18780 34440 15446
+Jan-30 19019 34792 15610
+Feb-30 19258 35143 15775
+Mar-30 19498 35495 15939
+Apr-30 19737 35847 16104
+May-30 19976 36198 16268
+Jun-30 20215 36550 16433
+Jul-30 20454 36902 16597
+Aug-30 20693 37253 16761
+Sep-30 20933 37605 16926
+Oct-30 21172 37957 17090
+Nov-30 21411 38308 17255
+Dec-30 21650 38660 17419"""
+
+df_all = pd.read_csv(StringIO(raw), sep="\t|\s+", engine="python",
+                     names=["Month","AI_Accelerator","Automotive_MCU","Consumer_IoT"])
+df_all["Year"] = df_all["Month"].str[-2:].astype(int) + 2000
+
+# ---------------------------
+# ML MODELS
+# ---------------------------
+def build_knn():
+    X, y = [], []
+    for growth in np.linspace(0.5, 1.5, 25):
+        for silicon_ratio in np.linspace(0.1, 1.0, 20):
+            for yld in np.linspace(0.5, 1.0, 15):
+                if growth > 1.2 or silicon_ratio < 0.4:
+                    label = 2  # outsource-heavy
+                elif yld < 0.75:
+                    label = 1  # hybrid
+                else:
+                    label = 0  # in-house heavy
+                X.append([growth, silicon_ratio, yld])
+                y.append(label)
+    model = KNeighborsClassifier(n_neighbors=5)
+    model.fit(X, y)
+    return model
+
+def build_logreg():
+    X, y = [], []
+    for cap_ratio in np.linspace(0.2, 2.0, 60):
+        for yld in np.linspace(0.4, 1.0, 30):
+            X.append([cap_ratio, yld])
+            y.append(1 if cap_ratio * yld > 0.6 else 0)
+    scaler = StandardScaler().fit(X)
+    lr = LogisticRegression(max_iter=500).fit(scaler.transform(X), y)
+    return lr, scaler
+
+knn_model = build_knn()
+logreg_model, logreg_scaler = build_logreg()
+
+# ---------------------------
+# USER INPUTS
+# ---------------------------
+print("\n🔹 Semiconductor S&OP — Product-Wise Full Report (2026–2030)\n")
+year = input("Enter year (2026–2030): ").strip() or "2026"
+if year not in capacity_data:
+    year = "2026"
+growth = float(input("Enter expected growth % (default 10): ") or 10) / 100.0
+yield_target = float(input("Enter expected composite yield (default 0.85): ") or 0.85)
+
+typeA_yield = yield_target
+typeB_yield = yield_target * 0.6
+df_year = df_all[df_all["Year"] == int(year)].reset_index(drop=True)
+monthly_inhouse = capacity_data[year]["Inhouse"] / 12
+monthly_outsource = capacity_data[year]["Outsource"] / 12
+monthly_silicon = capacity_data[year]["Silicon_Available"] / 12
+
+# ---------------------------
+# KNN-BASED HYBRID SPLIT
+# ---------------------------
+knn_class = knn_model.predict([[1 + growth, monthly_silicon / 100000, yield_target]])[0]
+hybrid_shares = {0:(0.8,0.2), 1:(0.6,0.4), 2:(0.4,0.6)}
+hybrid_inhouse_share, hybrid_outsource_share = hybrid_shares.get(knn_class,(0.6,0.4))
+
+# ---------------------------
+# CORE SIMULATION FUNCTION
+# ---------------------------
+def simulate_scenario(scenario):
+    rows = []
+    for _, r in df_year.iterrows():
+        month = r["Month"]
+        demand = {p: int(round(r[p] * (1 + growth))) for p in dies_per_wafer.keys()}
+        yields = {p: typeB_yield if (scenario == "TypeB_Only" and p == "Consumer_IoT") else typeA_yield for p in demand}
+        wafers_req = {p: ceil(demand[p] / (dies_per_wafer[p] * yields[p])) for p in demand}
+
+        inhouse_alloc = {p: 0 for p in demand}
+        outsource_alloc = {p: 0 for p in demand}
+        remarks = ""
+
+        if scenario == "InHouse_Only":
+            for p in demand: inhouse_alloc[p] = min(wafers_req[p], monthly_inhouse/3)
+        elif scenario == "Outsource_Only":
+            for p in demand: outsource_alloc[p] = min(wafers_req[p], monthly_outsource/3)
+        elif scenario == "Hybrid":
+            for p in demand:
+                inhouse_alloc[p] = min(wafers_req[p]*hybrid_inhouse_share, monthly_inhouse/3)
+                outsource_alloc[p] = min(wafers_req[p]*hybrid_outsource_share, monthly_outsource/3)
+        elif scenario == "TypeB_Only":
+            for p in demand: inhouse_alloc[p] = min(wafers_req[p], monthly_inhouse/3)
+
+        total_inhouse = sum(inhouse_alloc.values())
+        total_outsource = sum(outsource_alloc.values())
+        silicon_used = (total_inhouse + total_outsource) * kg_per_wafer
+
+        if monthly_silicon <= 0:
+            remarks = "No silicon available"
+            total_inhouse = total_outsource = silicon_used = 0
+        elif silicon_used > monthly_silicon:
+            remarks = "Silicon capped"
+            scale = monthly_silicon / silicon_used
+            for p in demand:
+                inhouse_alloc[p] = int(inhouse_alloc[p]*scale)
+                outsource_alloc[p] = int(outsource_alloc[p]*scale)
+            silicon_used = monthly_silicon
+
+        produced = {p: int((inhouse_alloc[p] + outsource_alloc[p]) * dies_per_wafer[p] * yields[p]) for p in demand}
+        sold = {p: min(produced[p], demand[p]) for p in demand}
+        shortfall = {p: demand[p] - sold[p] for p in demand}
+
+        revenue = sum(sold[p]*unit_price[p] for p in demand)
+        manuf_cost = total_inhouse*cost_per_wafer_inhouse + total_outsource*cost_per_wafer_outsource
+        silicon_cost = silicon_used*silicon_cost_per_kg
+        profit = revenue - manuf_cost - silicon_cost
+
+        rows.append({
+            "Month": month,
+            **{f"Demand_{p}": demand[p] for p in demand},
+            **{f"Produced_{p}": produced[p] for p in produced},
+            **{f"Sold_{p}": sold[p] for p in sold},
+            **{f"Shortfall_{p}": shortfall[p] for p in shortfall},
+            "Revenue": round(revenue,2),
+            "Profit": round(profit,2),
+            "Remarks": remarks
+        })
+    return pd.DataFrame(rows)
+
+# ---------------------------
+# RUN SCENARIOS
+# ---------------------------
+scenarios = ["InHouse_Only","Hybrid","Outsource_Only","TypeB_Only"]
+outputs = {s: simulate_scenario(s) for s in scenarios}
+
+# ---------------------------
+# MONTHLY MPS (DEMAND–SUPPLY TABLE)
+# ---------------------------
+print(f"\n===== MONTHLY DEMAND–SUPPLY MPS ({year}) =====")
+for s in scenarios:
+    df = outputs[s].copy()
+    df_mps = df[[
+        "Month",
+        "Demand_AI_Accelerator","Produced_AI_Accelerator","Sold_AI_Accelerator","Shortfall_AI_Accelerator",
+        "Demand_Automotive_MCU","Produced_Automotive_MCU","Sold_Automotive_MCU","Shortfall_Automotive_MCU",
+        "Demand_Consumer_IoT","Produced_Consumer_IoT","Sold_Consumer_IoT","Shortfall_Consumer_IoT"
+    ]]
+    print(f"\n🧾 Scenario: {s}")
+    print(tabulate(df_mps, headers="keys", tablefmt="github", showindex=False))
+
+# ---------------------------
+# SUMMARY DASHBOARDS
+# ---------------------------
+summary = []
+for s in scenarios:
+    df = outputs[s]
+    rev, prof = df["Revenue"].sum(), df["Profit"].sum()
+    summary.append({"Scenario": s,"Revenue": round(rev,2),"Profit": round(prof,2)})
+
+df_summary = pd.DataFrame(summary)
+best_scenario = df_summary.loc[df_summary["Profit"].idxmax(), "Scenario"]
+
+print("\n===== ANNUAL SCENARIO COMPARISON =====")
+print(tabulate(df_summary, headers="keys", tablefmt="github", showindex=False))
+print(f"\n🏆 Best Overall Scenario for {year}: *{best_scenario}*\n")
+
+# ---------------------------
+# VISUALIZATIONS
+# ---------------------------
+plt.figure(figsize=(14,7))
+for s in scenarios:
+    plt.plot(outputs[s]["Month"], outputs[s]["Profit"].cumsum(), label=s, marker='o')
+plt.title(f"Cumulative Profit by Scenario — Year {year}")
+plt.xlabel("Month"); plt.ylabel("Cumulative Profit ($)")
+plt.legend(); plt.grid(True, linestyle='--', alpha=0.6)
+plt.xticks(rotation=45)
+plt.show()
+
+plt.figure(figsize=(10,5))
+plt.bar(df_summary["Scenario"], df_summary["Profit"], color=['#66b3ff','#99ff99','#ffcc99','#ff9999'])
+plt.title(f"Total Annual Profit by Scenario ({year})")
+plt.ylabel("Total Profit ($)")
+plt.show()
+
+print(f"\n✅ S&OP Simulation Completed for {year}. Best Scenario: {best_scenario}")
